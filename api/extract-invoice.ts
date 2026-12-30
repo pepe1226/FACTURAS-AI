@@ -26,11 +26,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
+  if (!req.body || typeof req.body !== "object") {
+    res.status(400).json({ error: "Cuerpo de solicitud invalido o vacio." });
+    return;
+  }
+
   try {
     const result = await extractInvoice(req.body as Parameters<typeof extractInvoice>[0]);
     res.status(200).json(result);
   } catch (error) {
     const message = cleanErrorMessage(error);
-    res.status(500).json({ error: message });
+    const status = /429|RESOURCE_EXHAUSTED|cuota|quota|rate limit/i.test(message)
+      ? 429
+      : /timeout|timed out|tardo demasiado/i.test(message)
+        ? 504
+        : /503|UNAVAILABLE|saturado|high demand/i.test(message)
+          ? 503
+          : 500;
+    res.status(status).json({ error: message });
   }
 }

@@ -137,7 +137,31 @@ function wait(ms: number) {
 
 function isTemporaryAiError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return /503|UNAVAILABLE|high demand|overloaded|temporar/i.test(message);
+  return /503|500|504|UNAVAILABLE|high demand|overloaded|temporar|timeout|timed out|deadline|abort/i.test(message);
+}
+
+function isModelUnavailableOrQuotaError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /404|NOT_FOUND|no longer available|not supported|deprecated|429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(message);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timeout al esperar respuesta de ${label} (${Math.round(ms / 1000)}s).`));
+    }, ms);
+
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function splitReportLine(line: string) {
@@ -200,10 +224,10 @@ function extractSriTxtReport(text: string, fileName = "reporte-sri.txt") {
 function aiModelsToTry() {
   return Array.from(
     new Set([
-      process.env.GEMINI_MODEL || "gemini-3-flash-preview",
-      "gemini-2.5-flash",
+      process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-3-flash-preview",
       "gemini-2.0-flash",
-      "gemini-1.5-flash",
     ]),
   );
 }
@@ -259,60 +283,98 @@ export async function extractInvoice(input: ExtractInvoiceInput) {
         },
   ];
 
+  const totalBudgetMs = 50_000;
+  const startedAt = Date.now();
+  const attemptedErrors: string[] = [];
   let lastError: unknown;
+
   for (const model of aiModelsToTry()) {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    const remainingBeforeModel = totalBudgetMs - (Date.now() - startedAt);
+    if (remainingBeforeModel < 5_000) break;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const remainingMs = totalBudgetMs - (Date.now() - startedAt);
+      if (remainingMs < 5_000) break;
+      const attemptTimeoutMs = Math.min(22_000, remainingMs);
+
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                supplier: { type: Type.STRING },
-                supplierRuc: { type: Type.STRING },
-                invoiceNumber: { type: Type.STRING },
-                invoiceDate: { type: Type.STRING },
-                accessKey: { type: Type.STRING },
-                authorizationDate: { type: Type.STRING },
-                invoiceTotalPaid: { type: Type.NUMBER },
-                currency: { type: Type.STRING },
-                items: {
-                  type: Type.ARRAY,
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents,
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  supplier: { type: Type.STRING },
+                  supplierRuc: { type: Type.STRING },
+                  invoiceNumber: { type: Type.STRING },
+                  invoiceDate: { type: Type.STRING },
+                  accessKey: { type: Type.STRING },
+                  authorizationDate: { type: Type.STRING },
+                  invoiceTotalPaid: { type: Type.NUMBER },
+                  currency: { type: Type.STRING },
                   items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      barcode: { type: Type.STRING },
-                      product: { type: Type.STRING },
-                      quantity: { type: Type.NUMBER },
-                      finalUnitCost: { type: Type.NUMBER },
-                      finalTotalCost: { type: Type.NUMBER },
-                      taxCategory: { type: Type.STRING, enum: ["IVA_15", "IVA_0", "UNKNOWN"] },
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        barcode: { type: Type.STRING },
+                        product: { type: Type.STRING },
+                        quantity: { type: Type.NUMBER },
+                        finalUnitCost: { type: Type.NUMBER },
+                        finalTotalCost: { type: Type.NUMBER },
+                        taxCategory: { type: Type.STRING, enum: ["IVA_15", "IVA_0", "UNKNOWN"] },
+                      },
+                      required: ["product", "quantity", "finalUnitCost", "finalTotalCost"],
                     },
-                    required: ["product", "quantity", "finalUnitCost", "finalTotalCost"],
                   },
+                  notes: { type: Type.ARRAY, items: { type: Type.STRING } },
                 },
-                notes: { type: Type.ARRAY, items: { type: Type.STRING } },
+                required: ["invoiceTotalPaid", "items"],
               },
-              required: ["invoiceTotalPaid", "items"],
             },
-          },
-        });
+          }),
+          attemptTimeoutMs,
+          model,
+        );
 
         return JSON.parse(response.text || "{}");
       } catch (error) {
         lastError = error;
-        if (!isTemporaryAiError(error)) throw error;
-        await wait(900 * (attempt + 1));
+        const msg = error instanceof Error ? error.message : String(error);
+        attemptedErrors.push(`${model}: ${msg.slice(0, 120)}`);
+
+        if (isModelUnavailableOrQuotaError(error)) {
+          break;
+        }
+
+        if (!isTemporaryAiError(error)) {
+          throw error;
+        }
+
+        // On timeout, move directly to the next model instead of retrying the slow one.
+        if (/timeout|timed out|abort/i.test(msg)) {
+          break;
+        }
+
+        if (attempt === 0 && totalBudgetMs - (Date.now() - startedAt) > 7_000) {
+          await wait(700);
+        }
       }
     }
   }
 
   if (isTemporaryAiError(lastError)) {
-    throw new Error("El lector visual esta temporalmente saturado. Reintenta en unos segundos; la app probara automaticamente modelos alternos.");
+    throw new Error("El lector visual tardo demasiado o esta saturado. Reintenta en unos segundos.");
   }
 
-  throw lastError;
+  if (isModelUnavailableOrQuotaError(lastError)) {
+    throw new Error(
+      `No se pudo usar el lector visual por limite de cuota o modelo no disponible. Detalle: ${attemptedErrors[attemptedErrors.length - 1] || "sin detalle"}`,
+    );
+  }
+
+  throw lastError || new Error("No se pudo analizar la factura con los modelos configurados.");
 }

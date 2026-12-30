@@ -206,6 +206,18 @@ function friendlyProcessingError(error: unknown) {
     // Keep the original text when it is not JSON.
   }
 
+  if (/413|payload too large|demasiado grande|FUNCTION_PAYLOAD_TOO_LARGE/i.test(message)) {
+    return "La imagen es demasiado pesada para enviarse (limite 4.5 MB). Intenta con una foto mas liviana o en formato JPG.";
+  }
+
+  if (/429|RESOURCE_EXHAUSTED|cuota|quota|rate limit/i.test(message)) {
+    return "Se alcanzo el limite temporal de uso del lector visual (429). Espera un minuto y vuelve a intentar.";
+  }
+
+  if (/504|timeout|timed out|tardo demasiado|abort/i.test(message)) {
+    return "La lectura tardo demasiado y se agoto el tiempo de espera. Reintenta en unos segundos o prueba con una foto mas nitida y liviana.";
+  }
+
   if (/503|UNAVAILABLE|high demand|saturad|overloaded|temporar/i.test(message)) {
     return "El lector visual esta ocupado por alta demanda. La app ya intento reintentos y modelos alternos; espera unos segundos y pulsa Procesar otra vez.";
   }
@@ -213,37 +225,52 @@ function friendlyProcessingError(error: unknown) {
   return message;
 }
 
-async function optimizeImage(base64: string, maxDimension = 2048): Promise<string> {
+const MAX_PAYLOAD_BASE64_CHARS = 3_800_000;
+
+async function optimizeImage(
+  base64: string,
+  sourceMimeType = "image/jpeg",
+  maxDimension = 1600,
+): Promise<{ data: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
-      let width = img.width;
-      let height = img.height;
+      const renderJpeg = (limit: number, quality: number) => {
+        let width = img.width;
+        let height = img.height;
 
-      if (width > maxDimension || height > maxDimension) {
-        if (width > height) {
-          height *= maxDimension / width;
-          width = maxDimension;
-        } else {
-          width *= maxDimension / height;
-          height = maxDimension;
+        if (width > limit || height > limit) {
+          if (width > height) {
+            height = Math.round(height * (limit / width));
+            width = limit;
+          } else {
+            width = Math.round(width * (limit / height));
+            height = limit;
+          }
         }
-      }
 
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        resolve(base64);
-        return;
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          return { data: base64, mimeType: sourceMimeType };
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        return {
+          data: canvas.toDataURL("image/jpeg", quality).split(",")[1] || base64,
+          mimeType: "image/jpeg",
+        };
+      };
+
+      let result = renderJpeg(maxDimension, 0.72);
+      if (result.data.length > MAX_PAYLOAD_BASE64_CHARS) {
+        result = renderJpeg(1280, 0.6);
       }
-      ctx.drawImage(img, 0, 0, width, height);
-      // Return highly compressed but legible jpeg base64
-      resolve(canvas.toDataURL("image/jpeg", 0.8).split(",")[1]);
+      resolve(result);
     };
     img.onerror = () => reject(new Error("Error al optimizar la imagen."));
-    img.src = `data:image/jpeg;base64,${base64}`;
+    img.src = `data:${sourceMimeType || "image/jpeg"};base64,${base64}`;
   });
 }
 
@@ -387,20 +414,29 @@ export default function App() {
     const isXml = file.type.includes("xml") || file.name.toLowerCase().endsWith(".xml");
     const isTxt = file.type.includes("text/plain") || file.name.toLowerCase().endsWith(".txt");
     let base64 = "";
+    let mimeType = file.type || (isXml ? "application/xml" : isTxt ? "text/plain" : "image/jpeg");
 
     if (!isXml && !isTxt) {
       const initialBase64 = await fileToBase64(file);
       base64 = initialBase64;
 
-      if (file.type.startsWith("image/")) {
+      if (file.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) {
         setLoadingPhase(`Optimizando imagen ${index + 1}/${total}...`);
         try {
-          base64 = await optimizeImage(initialBase64);
+          const optimized = await optimizeImage(initialBase64, mimeType);
+          base64 = optimized.data;
+          mimeType = optimized.mimeType;
         } catch (e) {
           console.warn("Resizing failed, using original", e);
         }
       } else {
         setLoadingPhase(`Preparando documento ${index + 1}/${total}...`);
+      }
+
+      if (base64.length > MAX_PAYLOAD_BASE64_CHARS) {
+        throw new Error(
+          "La imagen es demasiado pesada para enviarse (limite 4.5 MB en Vercel). Intenta con una foto mas liviana o en formato JPG.",
+        );
       }
     } else {
       setLoadingPhase(isXml ? `Leyendo XML ${index + 1}/${total}...` : `Leyendo reporte TXT ${index + 1}/${total}...`);
@@ -409,21 +445,49 @@ export default function App() {
     setProgress(stepProgress(25));
     setLoadingPhase(isXml || isTxt ? "Leyendo datos estructurados..." : "Analizando con lector visual...");
 
-    const response = await fetch("/api/extract-invoice", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        fileName: file.name,
-        mimeType: file.type || (isXml ? "application/xml" : isTxt ? "text/plain" : "image/jpeg"),
-        data: isXml || isTxt ? undefined : base64,
-        xmlText: isXml ? await file.text() : undefined,
-        text: isTxt ? await file.text() : undefined,
-      }),
-    });
+    const controller = new AbortController();
+    const requestTimeout = setTimeout(() => controller.abort(), 65_000);
+    let response: Response;
+    try {
+      response = await fetch("/api/extract-invoice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType,
+          data: isXml || isTxt ? undefined : base64,
+          xmlText: isXml ? await file.text() : undefined,
+          text: isTxt ? await file.text() : undefined,
+        }),
+      });
+    } catch (fetchError) {
+      if (fetchError instanceof Error && fetchError.name === "AbortError") {
+        throw new Error("La lectura tardo demasiado y se agoto el tiempo de espera (65s).");
+      }
+      throw fetchError;
+    } finally {
+      clearTimeout(requestTimeout);
+    }
 
     if (!response.ok) {
-      const payload = await response.json().catch(() => null);
-      throw new Error(payload?.error || "No se pudo analizar la factura.");
+      const rawText = await response.text().catch(() => "");
+      let errorMessage = "";
+      try {
+        const payload = JSON.parse(rawText);
+        errorMessage = payload?.error?.message || payload?.error || payload?.message || "";
+      } catch {
+        errorMessage = rawText.trim().slice(0, 180);
+      }
+
+      if (response.status === 413) {
+        throw new Error("La imagen es demasiado pesada (error 413). Limite 4.5 MB en Vercel.");
+      }
+      if (response.status === 504) {
+        throw new Error("La lectura tardo demasiado en responder (error 504).");
+      }
+
+      throw new Error(errorMessage || `No se pudo analizar la factura (HTTP ${response.status}).`);
     }
 
     setProgress(stepProgress(70));
