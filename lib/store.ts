@@ -76,6 +76,26 @@ function roundUnitCost(value: number) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 10000) / 10000;
 }
 
+function recalculateInvoice(invoice: InvoiceResult, nextItems: InvoiceResult["items"]): InvoiceResult {
+  const totalItems = roundMoney(nextItems.reduce((acc, item) => acc + Number(item.finalTotalCost || 0), 0));
+  const difference = roundMoney(Number(invoice.invoiceTotalPaid || 0) - totalItems);
+  const status: InvoiceResult["status"] = nextItems.length > 0 && Math.abs(difference) <= 0.01 ? "OK" : "REVIEW";
+  const sriReceptionStatus =
+    invoice.source === "SRI_RECEIVED"
+      ? nextItems.length > 0 && Math.abs(difference) <= 0.01
+        ? "Listo para ingresar"
+        : "Pendiente mapeo"
+      : invoice.sriReceptionStatus;
+
+  return {
+    ...invoice,
+    items: nextItems,
+    difference,
+    status,
+    sriReceptionStatus,
+  };
+}
+
 export async function updateInvoiceItem(
   invoiceId: string,
   itemIndex: number,
@@ -122,27 +142,66 @@ export async function updateInvoiceItem(
       };
     });
 
-    const totalItems = roundMoney(nextItems.reduce((acc, item) => acc + Number(item.finalTotalCost || 0), 0));
-    const difference = roundMoney(Number(invoice.invoiceTotalPaid || 0) - totalItems);
-    const status: InvoiceResult["status"] = nextItems.length > 0 && Math.abs(difference) <= 0.01 ? "OK" : "REVIEW";
-    const sriReceptionStatus =
-      invoice.source === "SRI_RECEIVED"
-        ? nextItems.length > 0 && Math.abs(difference) <= 0.01
-          ? "Listo para ingresar"
-          : "Pendiente mapeo"
-        : invoice.sriReceptionStatus;
-
-    return {
-      ...invoice,
-      items: nextItems,
-      difference,
-      status,
-      sriReceptionStatus,
-    };
+    return recalculateInvoice(invoice, nextItems);
   });
 
   if (!found) {
     throw new Error("No se encontro el item para editar.");
+  }
+
+  await writeInvoices(nextInvoices);
+  return nextInvoices;
+}
+
+export async function addInvoiceItem(
+  invoiceId: string,
+  newItem: {
+    barcode?: string;
+    product: string;
+    quantity: number;
+    finalUnitCost: number;
+    finalTotalCost?: number;
+  },
+) {
+  const invoices = await readInvoices();
+  let found = false;
+
+  const product = String(newItem.product || "").trim();
+  if (!product) {
+    throw new Error("El nombre del producto no puede estar vacio.");
+  }
+
+  const quantityRaw = Number(newItem.quantity);
+  const quantity = Number.isFinite(quantityRaw) && quantityRaw > 0 ? quantityRaw : 1;
+  const unitRaw = Number(newItem.finalUnitCost);
+  const finalUnitCost = Number.isFinite(unitRaw) && unitRaw >= 0 ? roundUnitCost(unitRaw) : 0;
+  const totalRaw = Number(newItem.finalTotalCost);
+  const finalTotalCost =
+    newItem.finalTotalCost !== undefined && Number.isFinite(totalRaw) && totalRaw >= 0
+      ? roundMoney(totalRaw)
+      : roundMoney(quantity * finalUnitCost);
+
+  const nextInvoices = invoices.map((invoice) => {
+    if (invoice.id !== invoiceId) return invoice;
+    found = true;
+
+    const nextItems = [
+      ...invoice.items,
+      {
+        barcode: String(newItem.barcode || "").trim(),
+        product,
+        quantity,
+        finalUnitCost,
+        finalTotalCost,
+        taxCategory: "UNKNOWN" as const,
+      },
+    ];
+
+    return recalculateInvoice(invoice, nextItems);
+  });
+
+  if (!found) {
+    throw new Error("No se encontro la factura para agregar la fila.");
   }
 
   await writeInvoices(nextInvoices);

@@ -32,7 +32,8 @@ import {
   Archive,
   ClipboardList,
   Pencil,
-  X
+  X,
+  Plus
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -316,6 +317,22 @@ export default function App() {
     finalTotalCost: string;
   } | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [newRow, setNewRow] = useState<{
+    invoiceId: string;
+    barcode: string;
+    product: string;
+    quantity: string;
+    finalUnitCost: string;
+    finalTotalCost: string;
+  } | null>(null);
+  const [isSavingNewRow, setIsSavingNewRow] = useState(false);
+  const [newInvoice, setNewInvoice] = useState<{
+    supplier: string;
+    invoiceNumber: string;
+    category: InvoiceCategory;
+    invoiceTotalPaid: string;
+  } | null>(null);
+  const [isSavingNewInvoice, setIsSavingNewInvoice] = useState(false);
   
   const [uploadContextMenu, setUploadContextMenu] = useState<{ x: number, y: number } | null>(null);
 
@@ -974,6 +991,201 @@ export default function App() {
     }
   };
 
+  const startCreateInvoice = () => {
+    setError(null);
+    setNewInvoice({
+      supplier: "",
+      invoiceNumber: "",
+      category: "INVENTARIO",
+      invoiceTotalPaid: "",
+    });
+  };
+
+  const cancelCreateInvoice = () => {
+    if (isSavingNewInvoice) return;
+    setNewInvoice(null);
+  };
+
+  const saveNewInvoice = async () => {
+    if (!newInvoice || isSavingNewInvoice) return;
+    const supplier = newInvoice.supplier.trim();
+    if (!supplier) {
+      setError("Escribe el nombre del proveedor para crear la factura.");
+      return;
+    }
+
+    const totalParsed = parseEditableNumber(newInvoice.invoiceTotalPaid);
+    const invoiceTotalPaid =
+      totalParsed !== null && totalParsed >= 0 ? Math.round((totalParsed + Number.EPSILON) * 100) / 100 : 0;
+
+    const invoice: InvoiceResult = {
+      id: crypto.randomUUID(),
+      fileName: newInvoice.invoiceNumber.trim() || "manual",
+      source: "AI_UPLOAD",
+      category: newInvoice.category,
+      supplier,
+      supplierRuc: "",
+      invoiceNumber: newInvoice.invoiceNumber.trim(),
+      invoiceDate: new Date().toISOString().split("T")[0],
+      invoiceTotalPaid,
+      currency: "USD",
+      items: [],
+      status: "REVIEW",
+      difference: invoiceTotalPaid,
+      notes: ["Factura creada manualmente."],
+    };
+
+    setIsSavingNewInvoice(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/invoices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(invoice),
+      });
+
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || "No se pudo crear la factura.");
+      }
+
+      const savedInvoice: InvoiceResult = await response.json();
+      setResults((prev) => [savedInvoice, ...prev.filter((item) => item.id !== savedInvoice.id)]);
+      setSelectedInvoiceIds(new Set([savedInvoice.id]));
+      setLoadedInvoiceIds(new Set([savedInvoice.id]));
+      setNewInvoice(null);
+      setNewRow({
+        invoiceId: savedInvoice.id,
+        barcode: "",
+        product: "",
+        quantity: "1",
+        finalUnitCost: "0.0000",
+        finalTotalCost: "0.00",
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo crear la factura.");
+    } finally {
+      setIsSavingNewInvoice(false);
+    }
+  };
+
+  const defaultInvoiceIdForNewRow = () => {
+    if (loadedInvoiceIds.size > 0) {
+      const firstLoaded = Array.from(loadedInvoiceIds)[0];
+      if (results.some((inv) => inv.id === firstLoaded)) return firstLoaded;
+    }
+    if (selectedInvoiceIds.size > 0) {
+      const firstSelected = Array.from(selectedInvoiceIds)[0];
+      if (results.some((inv) => inv.id === firstSelected)) return firstSelected;
+    }
+    return results[0]?.id || "";
+  };
+
+  const startAddItem = (preferredInvoiceId?: string) => {
+    const invoiceId = preferredInvoiceId || defaultInvoiceIdForNewRow();
+    if (!invoiceId) {
+      startCreateInvoice();
+      return;
+    }
+    setError(null);
+    setEditingRow(null);
+    setNewRow({
+      invoiceId,
+      barcode: "",
+      product: "",
+      quantity: "1",
+      finalUnitCost: "0.0000",
+      finalTotalCost: "0.00",
+    });
+  };
+
+  const cancelAddItem = () => {
+    if (isSavingNewRow) return;
+    setNewRow(null);
+  };
+
+  const handleNewRowFieldChange = (
+    field: "invoiceId" | "barcode" | "product" | "quantity" | "finalUnitCost" | "finalTotalCost",
+    value: string,
+  ) => {
+    setNewRow((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, [field]: value };
+
+      if (field === "quantity" || field === "finalUnitCost") {
+        const qty = parseEditableNumber(next.quantity);
+        const unit = parseEditableNumber(next.finalUnitCost);
+        if (qty !== null && qty >= 0 && unit !== null && unit >= 0) {
+          next.finalTotalCost = (Math.round((qty * unit + Number.EPSILON) * 100) / 100).toFixed(2);
+        }
+      } else if (field === "finalTotalCost") {
+        const qty = parseEditableNumber(next.quantity);
+        const total = parseEditableNumber(next.finalTotalCost);
+        if (qty !== null && qty > 0 && total !== null && total >= 0) {
+          next.finalUnitCost = (Math.round((total / qty + Number.EPSILON) * 10000) / 10000).toFixed(4);
+        }
+      }
+
+      return next;
+    });
+  };
+
+  const saveNewItem = async () => {
+    if (!newRow || isSavingNewRow) return;
+
+    const product = newRow.product.trim();
+    const quantity = parseEditableNumber(newRow.quantity);
+    const finalUnitCost = parseEditableNumber(newRow.finalUnitCost);
+    const finalTotalCost = parseEditableNumber(newRow.finalTotalCost);
+
+    if (!product) {
+      setError("El nombre del producto no puede estar vacio.");
+      return;
+    }
+    if (quantity === null || quantity <= 0) {
+      setError("La cantidad debe ser un numero mayor que 0.");
+      return;
+    }
+    if (finalUnitCost === null || finalUnitCost < 0) {
+      setError("El precio unitario debe ser un numero valido.");
+      return;
+    }
+
+    const computedTotal =
+      finalTotalCost !== null && finalTotalCost >= 0
+        ? Math.round((finalTotalCost + Number.EPSILON) * 100) / 100
+        : Math.round((quantity * finalUnitCost + Number.EPSILON) * 100) / 100;
+
+    setIsSavingNewRow(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/invoices/${newRow.invoiceId}/items`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          barcode: newRow.barcode.trim(),
+          product,
+          quantity,
+          finalUnitCost: Math.round((finalUnitCost + Number.EPSILON) * 10000) / 10000,
+          finalTotalCost: computedTotal,
+        }),
+      });
+
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || "No se pudo agregar el item.");
+      }
+
+      setResults(await response.json());
+      setNewRow(null);
+      await loadProducts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo agregar el item.");
+    } finally {
+      setIsSavingNewRow(false);
+    }
+  };
+
   const deleteItem = (invoiceId: string, itemIndex: number, productName: string) => {
     setDeleteConfirmation({ invoiceId, itemIndex, productName });
   };
@@ -1295,15 +1507,116 @@ export default function App() {
               </div>
 
               <div className="rounded-xl border border-slate-800 overflow-hidden">
-                <div className="grid grid-cols-[44px_1.2fr_0.8fr_0.8fr_0.7fr] gap-2 bg-slate-950 px-4 py-2 text-[9px] font-black uppercase tracking-widest text-slate-600">
+                <div className="grid grid-cols-[44px_1.2fr_0.8fr_0.8fr_0.7fr] gap-2 bg-slate-950 px-4 py-2 text-[9px] font-black uppercase tracking-widest text-slate-600 items-center group/inv">
                   <span></span>
-                  <span>Factura</span>
+                  <div className="flex items-center gap-1.5">
+                    <span>Factura</span>
+                    <button
+                      type="button"
+                      onClick={startCreateInvoice}
+                      className="p-0.5 rounded text-slate-600 opacity-15 group-hover/inv:opacity-35 hover:!opacity-100 focus-visible:opacity-100 hover:text-cyan-400 transition-opacity"
+                      title="Nueva factura / proveedor"
+                      aria-label="Nueva factura o proveedor"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
                   <span>Categoria</span>
                   <span>Productos</span>
                   <span className="text-right">Total</span>
                 </div>
                 <div className="max-h-72 overflow-auto custom-scrollbar divide-y divide-slate-800">
-                  {visibleUploadedInvoices.length === 0 ? (
+                  {newInvoice && (
+                    <div className="grid grid-cols-[44px_1.2fr_0.8fr_0.8fr_0.7fr] gap-2 px-4 py-3 text-[11px] bg-cyan-500/10 items-center">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void saveNewInvoice()}
+                          disabled={isSavingNewInvoice}
+                          className="p-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 transition-colors disabled:opacity-40"
+                          title="Crear factura (Enter)"
+                        >
+                          {isSavingNewInvoice ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelCreateInvoice}
+                          disabled={isSavingNewInvoice}
+                          className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors disabled:opacity-40"
+                          title="Cancelar (Esc)"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <input
+                          autoFocus
+                          type="text"
+                          value={newInvoice.supplier}
+                          onChange={(e) => setNewInvoice((prev) => (prev ? { ...prev, supplier: e.target.value } : prev))}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void saveNewInvoice();
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              cancelCreateInvoice();
+                            }
+                          }}
+                          placeholder="Proveedor..."
+                          className="w-full rounded border border-cyan-500/40 bg-slate-950 px-2 py-1 text-[10px] font-bold uppercase text-white outline-none focus:border-cyan-400"
+                        />
+                        <input
+                          type="text"
+                          value={newInvoice.invoiceNumber}
+                          onChange={(e) => setNewInvoice((prev) => (prev ? { ...prev, invoiceNumber: e.target.value } : prev))}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void saveNewInvoice();
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              cancelCreateInvoice();
+                            }
+                          }}
+                          placeholder="N.º factura (opcional)"
+                          className="w-full rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-[9px] text-slate-300 outline-none focus:border-cyan-400"
+                        />
+                      </div>
+                      <select
+                        value={newInvoice.category}
+                        onChange={(e) =>
+                          setNewInvoice((prev) =>
+                            prev ? { ...prev, category: e.target.value as InvoiceCategory } : prev,
+                          )
+                        }
+                        className="w-full rounded border border-cyan-500/40 bg-slate-950 px-2 py-1 text-[9px] font-black uppercase text-slate-200 outline-none"
+                      >
+                        {CATEGORY_OPTIONS.map((category) => (
+                          <option key={category.value} value={category.value}>{category.label}</option>
+                        ))}
+                      </select>
+                      <span className="text-slate-500 text-[10px]">0</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={newInvoice.invoiceTotalPaid}
+                        onChange={(e) => setNewInvoice((prev) => (prev ? { ...prev, invoiceTotalPaid: e.target.value } : prev))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void saveNewInvoice();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelCreateInvoice();
+                          }
+                        }}
+                        placeholder="0.00"
+                        className="w-full rounded border border-cyan-500/40 bg-slate-950 px-2 py-1 text-right text-[10px] font-bold tabular-nums text-cyan-300 outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  )}
+                  {visibleUploadedInvoices.length === 0 && !newInvoice ? (
                     <div className="px-4 py-8 text-center text-[10px] font-black uppercase tracking-widest text-slate-700">
                       Sube TXT, XML, fotos o PDF para ver facturas guardadas
                     </div>
@@ -1552,8 +1865,19 @@ export default function App() {
                         )}
                       </AnimatePresence>
                     </th>
-                    <th className="px-6 py-4 text-center text-slate-700 uppercase font-black tracking-widest text-[8px]">
-                      Acciones
+                    <th className="px-6 py-4 text-center text-slate-700 uppercase font-black tracking-widest text-[8px] group/act">
+                      <div className="flex items-center justify-center gap-1">
+                        <span>Acciones</span>
+                        <button
+                          type="button"
+                          onClick={() => startAddItem()}
+                          className="p-0.5 rounded text-slate-600 opacity-15 group-hover/act:opacity-35 hover:!opacity-100 focus-visible:opacity-100 hover:text-cyan-400 transition-opacity"
+                          title="Agregar producto"
+                          aria-label="Agregar producto"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
                     </th>
                   </tr>
                 </thead>
@@ -1759,6 +2083,112 @@ export default function App() {
                     );
                   })}
                   
+                  {newRow && (() => {
+                    const handleNewRowKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void saveNewItem();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        cancelAddItem();
+                      }
+                    };
+                    const selectableInvoices = loadedInvoiceIds.size > 0
+                      ? results.filter((inv) => loadedInvoiceIds.has(inv.id))
+                      : results;
+
+                    return (
+                      <tr className="bg-cyan-500/10 border-b border-cyan-500/30">
+                        <td className="px-6 py-3 border-r border-slate-800/50 space-y-1">
+                          {selectableInvoices.length > 1 && (
+                            <select
+                              value={newRow.invoiceId}
+                              onChange={(e) => handleNewRowFieldChange("invoiceId", e.target.value)}
+                              className="w-full min-w-[110px] bg-slate-950 border border-slate-800 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-300 outline-none focus:border-cyan-400"
+                            >
+                              {selectableInvoices.map((inv) => (
+                                <option key={inv.id} value={inv.id}>
+                                  {inv.supplier || inv.invoiceNumber || inv.fileName}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <input
+                            type="text"
+                            value={newRow.barcode}
+                            onChange={(e) => handleNewRowFieldChange("barcode", e.target.value)}
+                            onKeyDown={handleNewRowKeyDown}
+                            className="w-full min-w-[90px] bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-[10px] font-mono text-slate-200 outline-none focus:border-cyan-400"
+                            placeholder="Código"
+                          />
+                        </td>
+                        <td className="px-6 py-3 border-r border-slate-800/50">
+                          <input
+                            autoFocus
+                            type="text"
+                            value={newRow.product}
+                            onChange={(e) => handleNewRowFieldChange("product", e.target.value)}
+                            onKeyDown={handleNewRowKeyDown}
+                            className="w-full min-w-[160px] bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-[11px] font-bold uppercase text-white outline-none focus:border-cyan-400"
+                            placeholder="Nuevo producto..."
+                          />
+                        </td>
+                        <td className="px-6 py-3 text-right border-r border-slate-800/50">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={newRow.quantity}
+                            onChange={(e) => handleNewRowFieldChange("quantity", e.target.value)}
+                            onKeyDown={handleNewRowKeyDown}
+                            className="w-20 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-bold tabular-nums text-white outline-none focus:border-cyan-400"
+                          />
+                        </td>
+                        <td className="px-6 py-3 text-right border-r border-slate-800/50">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={newRow.finalUnitCost}
+                            onChange={(e) => handleNewRowFieldChange("finalUnitCost", e.target.value)}
+                            onKeyDown={handleNewRowKeyDown}
+                            className="w-24 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-bold tabular-nums text-cyan-300 outline-none focus:border-cyan-400"
+                          />
+                        </td>
+                        <td className="px-6 py-3 text-right border-r border-slate-800/50">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={newRow.finalTotalCost}
+                            onChange={(e) => handleNewRowFieldChange("finalTotalCost", e.target.value)}
+                            onKeyDown={handleNewRowKeyDown}
+                            className="w-24 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-black tabular-nums text-white outline-none focus:border-cyan-400"
+                          />
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void saveNewItem()}
+                              disabled={isSavingNewRow}
+                              className="p-1.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 transition-colors disabled:opacity-40"
+                              title="Agregar (Enter)"
+                            >
+                              {isSavingNewRow ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={cancelAddItem}
+                              disabled={isSavingNewRow}
+                              className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors disabled:opacity-40"
+                              title="Cancelar (Esc)"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })()}
+
                   {/* Spreadsheet Footer / Summary Row */}
                   {filteredRows.length > 0 && (
                     <tr className="bg-slate-950/80 border-t-2 border-slate-700 font-black text-[10px] sticky bottom-0 z-10 backdrop-blur-md">
@@ -1783,11 +2213,21 @@ export default function App() {
                           <span className="tabular-nums">${aggType === "avg" ? aggResult.toFixed(4) : aggResult.toFixed(2)}</span>
                         </div>
                       </td>
-                      <td className="px-6 py-4"></td>
+                      <td className="px-4 py-4 text-center">
+                        <button
+                          type="button"
+                          onClick={() => startAddItem()}
+                          className="p-1 rounded text-slate-600 opacity-15 hover:opacity-100 focus-visible:opacity-100 hover:text-cyan-400 transition-opacity"
+                          title="Agregar producto"
+                          aria-label="Agregar producto"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
                     </tr>
                   )}
 
-                  {filteredRows.length === 0 && (
+                  {filteredRows.length === 0 && !newRow && (
                     <tr>
                       <td colSpan={6} className="px-6 py-32 text-center text-slate-700 italic flex flex-col items-center gap-3">
                         <Receipt className="h-8 w-8 opacity-20" />
