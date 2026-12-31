@@ -57,10 +57,10 @@ export async function deleteInvoiceItem(invoiceId: string, itemIndex: number) {
   const nextInvoices = invoices
     .map((invoice) => {
       if (invoice.id !== invoiceId) return invoice;
-      return {
-        ...invoice,
-        items: invoice.items.filter((_, index) => index !== itemIndex),
-      };
+      return recalculateInvoice(
+        invoice,
+        invoice.items.filter((_, index) => index !== itemIndex),
+      );
     })
     .filter((invoice) => invoice.items.length > 0);
 
@@ -76,9 +76,19 @@ function roundUnitCost(value: number) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 10000) / 10000;
 }
 
+function isManualInvoice(invoice: InvoiceResult) {
+  return (
+    invoice.fileName === "manual" ||
+    (Array.isArray(invoice.notes) && invoice.notes.some((note) => /creada manualmente/i.test(note)))
+  );
+}
+
 function recalculateInvoice(invoice: InvoiceResult, nextItems: InvoiceResult["items"]): InvoiceResult {
   const totalItems = roundMoney(nextItems.reduce((acc, item) => acc + Number(item.finalTotalCost || 0), 0));
-  const difference = roundMoney(Number(invoice.invoiceTotalPaid || 0) - totalItems);
+  const invoiceTotalPaid = isManualInvoice(invoice)
+    ? totalItems
+    : roundMoney(Number(invoice.invoiceTotalPaid || 0));
+  const difference = roundMoney(invoiceTotalPaid - totalItems);
   const status: InvoiceResult["status"] = nextItems.length > 0 && Math.abs(difference) <= 0.01 ? "OK" : "REVIEW";
   const sriReceptionStatus =
     invoice.source === "SRI_RECEIVED"
@@ -89,6 +99,7 @@ function recalculateInvoice(invoice: InvoiceResult, nextItems: InvoiceResult["it
 
   return {
     ...invoice,
+    invoiceTotalPaid,
     items: nextItems,
     difference,
     status,

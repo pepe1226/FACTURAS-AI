@@ -185,6 +185,17 @@ function sriReceptionStatus(items: InvoiceItem[], difference: number): SriRecept
   return items.length > 0 && Math.abs(difference) <= 0.01 ? "Listo para ingresar" : "Pendiente mapeo";
 }
 
+function displayInvoiceTotal(invoice: InvoiceResult): number {
+  const itemsSum = roundMoney(invoice.items.reduce((acc, item) => acc + Number(item.finalTotalCost || 0), 0));
+  const storedTotal = roundMoney(Number(invoice.invoiceTotalPaid || 0));
+  const isManual =
+    invoice.fileName === "manual" ||
+    (Array.isArray(invoice.notes) && invoice.notes.some((note) => /creada manualmente/i.test(note)));
+  if (isManual && itemsSum > 0) return itemsSum;
+  if (storedTotal === 0 && itemsSum > 0) return itemsSum;
+  return storedTotal;
+}
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -758,7 +769,7 @@ export default function App() {
 
   const sriReady = sriInvoices.filter((invoice) => invoice.sriReceptionStatus === "Listo para ingresar").length;
   const sriPending = sriInvoices.length - sriReady;
-  const sriTotal = roundMoney(sriInvoices.reduce((acc, invoice) => acc + invoice.invoiceTotalPaid, 0));
+  const sriTotal = roundMoney(sriInvoices.reduce((acc, invoice) => acc + displayInvoiceTotal(invoice), 0));
   const sriUnmappedItems = sriInvoices.reduce(
     (acc, invoice) => acc + invoice.items.filter((item) => !item.barcode).length,
     0,
@@ -772,34 +783,37 @@ export default function App() {
   const selectedInvoicesTotal = roundMoney(
     results
       .filter((invoice) => selectedInvoiceIds.has(invoice.id))
-      .reduce((acc, invoice) => acc + invoice.invoiceTotalPaid, 0),
+      .reduce((acc, invoice) => acc + displayInvoiceTotal(invoice), 0),
   );
 
   const toggleInvoiceSelection = (invoiceId: string) => {
-    setSelectedInvoiceIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(invoiceId)) {
-        next.delete(invoiceId);
-      } else {
-        next.add(invoiceId);
-      }
-      return next;
-    });
+    const next = new Set(selectedInvoiceIds);
+    if (next.has(invoiceId)) {
+      next.delete(invoiceId);
+    } else {
+      next.add(invoiceId);
+    }
+    setSelectedInvoiceIds(next);
+    if (loadedInvoiceIds.size > 0) {
+      setLoadedInvoiceIds(new Set(next));
+    }
   };
 
   const toggleAllVisibleInvoices = () => {
-    setSelectedInvoiceIds((prev) => {
-      const next = new Set(prev);
-      const allVisibleSelected = visibleUploadedInvoices.length > 0 && visibleUploadedInvoices.every((invoice) => next.has(invoice.id));
+    const next = new Set(selectedInvoiceIds);
+    const allVisibleSelected =
+      visibleUploadedInvoices.length > 0 && visibleUploadedInvoices.every((invoice) => next.has(invoice.id));
 
-      if (allVisibleSelected) {
-        visibleUploadedInvoices.forEach((invoice) => next.delete(invoice.id));
-      } else {
-        visibleUploadedInvoices.forEach((invoice) => next.add(invoice.id));
-      }
+    if (allVisibleSelected) {
+      visibleUploadedInvoices.forEach((invoice) => next.delete(invoice.id));
+    } else {
+      visibleUploadedInvoices.forEach((invoice) => next.add(invoice.id));
+    }
 
-      return next;
-    });
+    setSelectedInvoiceIds(next);
+    if (loadedInvoiceIds.size > 0) {
+      setLoadedInvoiceIds(new Set(next));
+    }
   };
 
   const loadSelectedInvoicesIntoSystem = async () => {
@@ -1051,8 +1065,8 @@ export default function App() {
 
       const savedInvoice: InvoiceResult = await response.json();
       setResults((prev) => [savedInvoice, ...prev.filter((item) => item.id !== savedInvoice.id)]);
-      setSelectedInvoiceIds(new Set([savedInvoice.id]));
-      setLoadedInvoiceIds(new Set([savedInvoice.id]));
+      setSelectedInvoiceIds((prev) => new Set([...prev, savedInvoice.id]));
+      setLoadedInvoiceIds((prev) => (prev.size > 0 ? new Set([...prev, savedInvoice.id]) : prev));
       setNewInvoice(null);
       setNewRow({
         invoiceId: savedInvoice.id,
@@ -1649,7 +1663,7 @@ export default function App() {
                           ))}
                         </select>
                         <span className="text-slate-400">{invoice.items.length}</span>
-                        <strong className="text-right text-cyan-400">${invoice.invoiceTotalPaid.toFixed(2)}</strong>
+                        <strong className="text-right text-cyan-400">${displayInvoiceTotal(invoice).toFixed(2)}</strong>
                       </div>
                     ))
                   )}
