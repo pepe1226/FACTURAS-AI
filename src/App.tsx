@@ -1668,6 +1668,33 @@ export default function App() {
                     ))
                   )}
                 </div>
+                {visibleUploadedInvoices.length > 0 && (() => {
+                  const visibleSelected = visibleUploadedInvoices.filter((invoice) => selectedInvoiceIds.has(invoice.id));
+                  const targetInvoices = visibleSelected.length > 0 ? visibleSelected : visibleUploadedInvoices;
+                  const productsCount = targetInvoices.reduce((acc, invoice) => acc + invoice.items.length, 0);
+                  const subtotalAmount = roundMoney(
+                    targetInvoices.reduce((acc, invoice) => acc + displayInvoiceTotal(invoice), 0),
+                  );
+                  const label = visibleSelected.length > 0 ? "Seleccionadas" : "Visibles";
+
+                  return (
+                    <div className="grid grid-cols-[44px_1.2fr_0.8fr_0.8fr_0.7fr] gap-2 border-t border-slate-800 bg-slate-950/90 px-4 py-2.5 text-[10px] font-black uppercase items-center">
+                      <span></span>
+                      <span className="text-slate-400 tracking-widest">
+                        Subtotal ({targetInvoices.length})
+                      </span>
+                      <span className="text-slate-600 text-[9px] truncate">
+                        {label}
+                      </span>
+                      <span className="text-slate-200 tabular-nums">
+                        {productsCount}
+                      </span>
+                      <strong className="text-right text-cyan-400 tabular-nums">
+                        ${subtotalAmount.toFixed(2)}
+                      </strong>
+                    </div>
+                  );
+                })()}
               </div>
 
               {sriUnmappedItems > 0 && (
