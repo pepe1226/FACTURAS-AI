@@ -1286,110 +1286,85 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#020617] text-slate-100 font-sans p-4 md:p-8">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-[#020617] text-slate-100 font-sans p-3 md:p-5">
+      <div className="w-full mx-auto space-y-4">
         {/* Header */}
-        <header className="flex justify-between items-center">
+        <header className="flex justify-between items-center px-1">
           <div>
-            <h1 className="text-2xl font-black tracking-tighter text-white uppercase italic flex items-center gap-2">
-              <Receipt className="h-6 w-6 text-cyan-400" />
+            <h1 className="text-xl font-black tracking-tighter text-white uppercase italic flex items-center gap-2">
+              <Receipt className="h-5 w-5 text-cyan-400" />
               Facturas AI
             </h1>
-            <p className="text-slate-500 text-[11px] font-bold uppercase tracking-widest mt-1">Costo final por producto • Cuadrado automático</p>
+            <p className="text-slate-500 text-[10px] font-bold uppercase tracking-widest mt-0.5">Costo final por producto • Cuadrado automático</p>
           </div>
           <div className="hidden md:block text-right">
-            <div className="text-[10px] text-slate-600 font-bold uppercase">Dashboard Comercial</div>
-            <div className="text-xs text-slate-400 font-medium">v1.2.0-stable</div>
+            <div className="text-[9px] text-slate-600 font-bold uppercase">Dashboard Comercial</div>
+            <div className="text-[11px] text-slate-400 font-medium">v1.2.0-stable</div>
           </div>
         </header>
 
-        <div className="grid gap-6 lg:grid-cols-[340px_1fr]">
-          {/* Left Column */}
-          <aside className="space-y-4">
-            {/* Upload Area */}
-            <div 
-              className="group flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-800 bg-slate-900/20 p-8 min-h-[200px] transition-all hover:border-cyan-500/30 hover:bg-slate-900/40 cursor-pointer text-center relative overflow-hidden"
+        {/* Compact Horizontal Upload Strip */}
+        <section className="rounded-xl border border-slate-800/80 bg-slate-900/30 p-3 space-y-2.5 backdrop-blur-sm">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+            {/* Dropzone */}
+            <div
+              className="group flex-1 flex items-center gap-3 rounded-lg border border-dashed border-slate-700/80 bg-slate-950/50 px-3.5 py-2 transition-all hover:border-cyan-500/40 hover:bg-slate-900/60 cursor-pointer min-w-0"
               onClick={() => document.getElementById('file-upload')?.click()}
               onContextMenu={handleUploadContextMenu}
             >
-              <div className="absolute inset-0 bg-gradient-to-b from-cyan-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-              <input 
-                id="file-upload" 
-                type="file" 
-                className="hidden" 
+              <input
+                id="file-upload"
+                type="file"
+                className="hidden"
                 onChange={(e) => handleFileUpload(e.target.files)}
                 multiple
                 accept="image/*,.pdf,.xml,.txt,text/plain,text/xml,application/xml"
               />
-              <div className="bg-slate-800 p-4 rounded-full mb-4 group-hover:scale-110 transition-transform">
-                <Upload className="h-6 w-6 text-cyan-400" />
+              <div className="bg-slate-800/90 p-2 rounded-lg shrink-0 group-hover:scale-105 transition-transform">
+                <Upload className="h-4 w-4 text-cyan-400" />
               </div>
-              <p className="font-black text-slate-200 text-sm uppercase tracking-wide">Subir comprobantes</p>
-              <p className="text-[10px] text-slate-500 mt-1 uppercase font-bold tracking-tight">
-                XML, reporte TXT SRI, fotos, PDF o <span className="text-cyan-500 underline decoration-cyan-500/30 underline-offset-2">pega una imagen</span>
-              </p>
-              
-              {selectedFiles.length > 0 && (
-                <div className="mt-6 w-full max-w-[260px] space-y-2">
-                  <div className="rounded-lg bg-cyan-500/10 px-3 py-2 text-[10px] text-cyan-400 font-black border border-cyan-500/20 shadow-[0_0_15px_rgba(34,211,238,0.1)]">
-                    {selectedFiles.length} archivo(s) listos
-                  </div>
-                  <div className="max-h-24 overflow-auto custom-scrollbar space-y-1">
-                    {selectedFiles.slice(0, 5).map((file, index) => (
-                      <div key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center gap-2 rounded bg-slate-950/70 px-2 py-1 text-[9px] text-slate-400">
-                        <FileText className="h-3 w-3 text-cyan-500" />
-                        <span className="truncate">{file.name}</span>
-                      </div>
-                    ))}
-                    {selectedFiles.length > 5 && (
-                      <div className="text-[9px] font-bold text-slate-600">+{selectedFiles.length - 5} mas</div>
-                    )}
-                  </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-black text-slate-200 text-xs uppercase tracking-wide">Subir comprobantes</span>
+                  <span className="text-[10px] text-slate-500 uppercase font-bold tracking-tight truncate">
+                    XML, TXT SRI, fotos, PDF o <span className="text-cyan-500 underline decoration-cyan-500/30 underline-offset-2">pega una imagen</span>
+                  </span>
                 </div>
+              </div>
+              {selectedFiles.length > 0 && (
+                <span className="shrink-0 rounded bg-cyan-500/15 px-2 py-0.5 text-[10px] font-black text-cyan-400 border border-cyan-500/30">
+                  {selectedFiles.length} listo(s)
+                </span>
               )}
             </div>
 
-            {/* Progress Area */}
-            <AnimatePresence>
-              {isLoading && (
-                <motion.div 
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="space-y-2 mb-4 overflow-hidden"
-                >
-                  <div className="flex justify-between items-end">
-                    <span className="text-[9px] font-black uppercase tracking-widest text-cyan-400 animate-pulse">
-                      {loadingPhase}
-                    </span>
-                    <span className="text-[9px] font-mono text-slate-500">
-                      {progress}%
-                    </span>
-                  </div>
-                  <div className="h-1 w-full bg-slate-900 rounded-full overflow-hidden border border-slate-800/50 relative">
-                    <motion.div 
-                      className="absolute inset-y-0 left-0 bg-linear-to-r from-cyan-600 to-cyan-400"
-                      initial={{ width: "0%" }}
-                      animate={{ width: `${progress}%` }}
-                      transition={{ type: "spring", bounce: 0, duration: 0.5 }}
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {/* Compact Status Badges */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="px-2.5 py-1.5 rounded-lg bg-green-500/10 border border-green-500/20 flex items-center gap-1.5">
+                <div className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                <span className="text-[9px] font-black text-green-500 uppercase">OK: {results.filter(r => r.status === 'OK').length}</span>
+              </div>
+              <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center gap-1.5">
+                <div className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                <span className="text-[9px] font-black text-amber-500 uppercase">Rev: {results.filter(r => r.status === 'REVIEW').length}</span>
+              </div>
+              <div className="px-2.5 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center">
+                <span className="text-[9px] font-black text-slate-300 uppercase">Files: {results.length}</span>
+              </div>
+            </div>
 
             {/* Actions */}
-            <div className="grid grid-cols-2 gap-3">
-              <button 
+            <div className="flex items-center gap-2 shrink-0">
+              <button
                 onClick={clearResults}
-                className="rounded-xl border border-slate-800 bg-slate-950 py-3.5 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:bg-slate-900 hover:text-slate-300 transition"
+                className="rounded-lg border border-slate-800 bg-slate-950 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:bg-slate-900 hover:text-slate-300 transition"
               >
                 Limpiar
               </button>
-              <button 
+              <button
                 onClick={processFiles}
                 disabled={selectedFiles.length === 0 || isLoading}
-                className="flex items-center justify-center rounded-xl bg-cyan-600 py-3.5 text-[10px] font-black uppercase tracking-widest text-white shadow-[0_0_20px_rgba(8,145,178,0.2)] hover:bg-cyan-500 transition disabled:opacity-30 disabled:grayscale transition-all overflow-hidden"
+                className="flex items-center justify-center rounded-lg bg-cyan-600 px-5 py-2 text-[10px] font-black uppercase tracking-widest text-white shadow-[0_0_20px_rgba(8,145,178,0.2)] hover:bg-cyan-500 transition disabled:opacity-30 disabled:grayscale"
               >
                 {isLoading ? (
                   <span className="animate-pulse">Procesando...</span>
@@ -1398,34 +1373,60 @@ export default function App() {
                 )}
               </button>
             </div>
+          </div>
 
-            {/* Status Panel */}
-            <div className="rounded-2xl border border-slate-800/60 bg-slate-900/30 p-5 space-y-4">
-              <div className="flex gap-2">
-                <div className="px-3 py-1 rounded bg-green-500/10 border border-green-500/20 flex items-center gap-1.5">
-                  <div className="h-1 w-1 rounded-full bg-green-500" />
-                  <span className="text-[9px] font-black text-green-500 uppercase">OK: {results.filter(r => r.status === 'OK').length}</span>
+          {selectedFiles.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {selectedFiles.slice(0, 6).map((file, index) => (
+                <div key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center gap-1.5 rounded bg-slate-950/80 border border-slate-800 px-2 py-1 text-[9px] text-slate-400">
+                  <FileText className="h-3 w-3 text-cyan-500" />
+                  <span className="max-w-[180px] truncate">{file.name}</span>
                 </div>
-                <div className="px-3 py-1 rounded bg-amber-500/10 border border-amber-500/20 flex items-center gap-1.5">
-                  <div className="h-1 w-1 rounded-full bg-amber-500" />
-                  <span className="text-[9px] font-black text-amber-500 uppercase">Rev: {results.filter(r => r.status === 'REVIEW').length}</span>
-                </div>
-                <div className="px-3 py-1 rounded bg-slate-800 border border-slate-700 flex items-center gap-1.5">
-                  <span className="text-[9px] font-black text-slate-400 uppercase">Files: {results.length}</span>
-                </div>
-              </div>
-              
-              {error && (
-                <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-[10px] text-red-300 italic font-medium">
-                  {error}
-                </div>
+              ))}
+              {selectedFiles.length > 6 && (
+                <div className="px-2 py-1 text-[9px] font-bold text-slate-500">+{selectedFiles.length - 6} más</div>
               )}
             </div>
-          </aside>
+          )}
 
-          {/* Table Container */}
-          <main className="rounded-2xl border border-slate-800 bg-slate-900/20 flex flex-col min-h-[500px] shadow-2xl relative overflow-hidden backdrop-blur-sm">
-            <section className="border-b border-slate-800/60 bg-slate-950/30 p-4 space-y-4">
+          <AnimatePresence>
+            {isLoading && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="space-y-1.5 pt-1 overflow-hidden"
+              >
+                <div className="flex justify-between items-end">
+                  <span className="text-[9px] font-black uppercase tracking-widest text-cyan-400 animate-pulse">
+                    {loadingPhase}
+                  </span>
+                  <span className="text-[9px] font-mono text-slate-500">
+                    {progress}%
+                  </span>
+                </div>
+                <div className="h-1 w-full bg-slate-900 rounded-full overflow-hidden border border-slate-800/50 relative">
+                  <motion.div
+                    className="absolute inset-y-0 left-0 bg-linear-to-r from-cyan-600 to-cyan-400"
+                    initial={{ width: "0%" }}
+                    animate={{ width: `${progress}%` }}
+                    transition={{ type: "spring", bounce: 0, duration: 0.5 }}
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {error && (
+            <div className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-lg text-[10px] text-red-300 italic font-medium">
+              {error}
+            </div>
+          )}
+        </section>
+
+        {/* Full-Width Table Container */}
+        <main className="rounded-2xl border border-slate-800 bg-slate-900/20 flex flex-col min-h-[500px] shadow-2xl relative overflow-x-clip backdrop-blur-sm">
+          <section className="rounded-t-2xl border-b border-slate-800/60 bg-slate-950/30 p-4 space-y-4">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <div className="text-[10px] font-black uppercase tracking-[0.3em] text-cyan-500">Archivo</div>
@@ -1705,8 +1706,8 @@ export default function App() {
 
             </section>
 
-            {/* Search and Export */}
-            <div className="flex items-center gap-3 p-4 border-b border-slate-800/40 bg-slate-900/20">
+            {/* Search and Export (Sticky) */}
+            <div className="sticky top-0 z-30 h-16 flex items-center gap-3 px-4 border-b border-slate-800/80 bg-[#070d1e]/95 backdrop-blur-md shadow-sm">
               <div className="flex-1 relative">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-600" />
                 <input 
@@ -1714,22 +1715,22 @@ export default function App() {
                   placeholder="BUSCAR PRODUCTO O CÓDIGO..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-slate-950/60 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-xs font-bold uppercase tracking-tight outline-none focus:border-cyan-500/40 transition-all placeholder:text-slate-700"
+                  className="w-full bg-slate-950/80 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs font-bold uppercase tracking-tight outline-none focus:border-cyan-500/40 transition-all placeholder:text-slate-700"
                 />
               </div>
               <button 
                 onClick={exportCSV}
                 disabled={filteredRows.length === 0}
-                className="px-6 py-2.5 rounded-xl border border-slate-800 bg-slate-950 text-[10px] font-black text-slate-400 hover:bg-slate-800 hover:text-white transition disabled:opacity-30 uppercase tracking-widest"
+                className="px-6 py-2 rounded-xl border border-slate-800 bg-slate-950 text-[10px] font-black text-slate-400 hover:bg-slate-800 hover:text-white transition disabled:opacity-30 uppercase tracking-widest shrink-0"
               >
                 Exportar
               </button>
             </div>
 
             {/* Table */}
-            <div className="flex-1 overflow-auto custom-scrollbar">
+            <div className="flex-1 w-full overflow-x-auto md:overflow-x-visible custom-scrollbar">
               <table className="w-full text-left text-[11px] border-collapse relative border-slate-800">
-                <thead className="sticky top-0 z-10 bg-slate-900 shadow-md">
+                <thead className="sticky top-16 z-20 bg-slate-900 shadow-md">
                   <tr className="border-b border-slate-700 text-slate-500 uppercase font-black tracking-[0.2em] text-[9px]">
                     <th 
                       className="px-6 py-4 cursor-default select-none group/h border-r border-slate-800/50"
@@ -2281,7 +2282,7 @@ export default function App() {
             </div>
 
             {/* Footer / Total */}
-            <div className="p-8 border-t border-slate-800/60 bg-slate-950/40 flex justify-between items-end backdrop-blur-xl relative">
+            <div className="rounded-b-2xl p-8 border-t border-slate-800/60 bg-slate-950/40 flex justify-between items-end backdrop-blur-xl relative">
               <div>
                 <div className="text-cyan-500 font-black text-[10px] uppercase tracking-[0.3em] mb-1">Inventario AI</div>
                 <div className="text-slate-500 font-bold text-xs italic">
@@ -2336,8 +2337,7 @@ export default function App() {
                 </div>
               </div>
             </div>
-          </main>
-        </div>
+        </main>
       </div>
 
       <AnimatePresence>
