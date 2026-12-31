@@ -1,4 +1,4 @@
-import { deleteInvoiceItem, hasRedisConfigured } from "../../../../lib/store.js";
+import { deleteInvoiceItem, hasRedisConfigured, updateInvoiceItem } from "../../../../lib/store.js";
 import type { ApiRequest, ApiResponse } from "../../../../lib/types.js";
 
 function firstQueryValue(value: string | string[] | undefined) {
@@ -6,7 +6,7 @@ function firstQueryValue(value: string | string[] | undefined) {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== "DELETE") {
+  if (req.method !== "DELETE" && req.method !== "PATCH") {
     res.status(405).json({ error: "Metodo no permitido." });
     return;
   }
@@ -25,9 +25,28 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
+    if (req.method === "PATCH") {
+      if (!req.body || typeof req.body !== "object") {
+        res.status(400).json({ error: "Datos invalidos para editar el item." });
+        return;
+      }
+
+      const body = req.body as Record<string, unknown>;
+      res.status(200).json(
+        await updateInvoiceItem(invoiceId, itemIndex, {
+          barcode: body.barcode !== undefined ? String(body.barcode) : undefined,
+          product: body.product !== undefined ? String(body.product) : undefined,
+          quantity: body.quantity !== undefined ? Number(body.quantity) : undefined,
+          finalUnitCost: body.finalUnitCost !== undefined ? Number(body.finalUnitCost) : undefined,
+          finalTotalCost: body.finalTotalCost !== undefined ? Number(body.finalTotalCost) : undefined,
+        }),
+      );
+      return;
+    }
+
     res.status(200).json(await deleteInvoiceItem(invoiceId, itemIndex));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "No se pudo eliminar el item.";
+    const message = error instanceof Error ? error.message : "No se pudo actualizar el item.";
     res.status(500).json({ error: message });
   }
 }

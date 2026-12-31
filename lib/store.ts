@@ -68,6 +68,87 @@ export async function deleteInvoiceItem(invoiceId: string, itemIndex: number) {
   return nextInvoices;
 }
 
+function roundMoney(value: number) {
+  return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+}
+
+function roundUnitCost(value: number) {
+  return Math.round((Number(value || 0) + Number.EPSILON) * 10000) / 10000;
+}
+
+export async function updateInvoiceItem(
+  invoiceId: string,
+  itemIndex: number,
+  updates: {
+    barcode?: string;
+    product?: string;
+    quantity?: number;
+    finalUnitCost?: number;
+    finalTotalCost?: number;
+  },
+) {
+  const invoices = await readInvoices();
+  let found = false;
+
+  const nextInvoices = invoices.map((invoice) => {
+    if (invoice.id !== invoiceId) return invoice;
+    if (!invoice.items[itemIndex]) return invoice;
+
+    found = true;
+    const currentItem = invoice.items[itemIndex];
+    const quantityRaw = Number(updates.quantity);
+    const quantity = Number.isFinite(quantityRaw) && quantityRaw > 0 ? quantityRaw : currentItem.quantity;
+
+    const unitRaw = Number(updates.finalUnitCost);
+    const totalRaw = Number(updates.finalTotalCost);
+    const hasUnit = updates.finalUnitCost !== undefined && Number.isFinite(unitRaw) && unitRaw >= 0;
+    const hasTotal = updates.finalTotalCost !== undefined && Number.isFinite(totalRaw) && totalRaw >= 0;
+
+    const finalUnitCost = hasUnit ? roundUnitCost(unitRaw) : currentItem.finalUnitCost;
+    const finalTotalCost = hasTotal ? roundMoney(totalRaw) : roundMoney(quantity * finalUnitCost);
+
+    const nextItems = invoice.items.map((item, idx) => {
+      if (idx !== itemIndex) return item;
+      return {
+        ...item,
+        barcode: updates.barcode !== undefined ? String(updates.barcode).trim() : item.barcode,
+        product:
+          updates.product !== undefined && String(updates.product).trim()
+            ? String(updates.product).trim()
+            : item.product,
+        quantity,
+        finalUnitCost,
+        finalTotalCost,
+      };
+    });
+
+    const totalItems = roundMoney(nextItems.reduce((acc, item) => acc + Number(item.finalTotalCost || 0), 0));
+    const difference = roundMoney(Number(invoice.invoiceTotalPaid || 0) - totalItems);
+    const status: InvoiceResult["status"] = nextItems.length > 0 && Math.abs(difference) <= 0.01 ? "OK" : "REVIEW";
+    const sriReceptionStatus =
+      invoice.source === "SRI_RECEIVED"
+        ? nextItems.length > 0 && Math.abs(difference) <= 0.01
+          ? "Listo para ingresar"
+          : "Pendiente mapeo"
+        : invoice.sriReceptionStatus;
+
+    return {
+      ...invoice,
+      items: nextItems,
+      difference,
+      status,
+      sriReceptionStatus,
+    };
+  });
+
+  if (!found) {
+    throw new Error("No se encontro el item para editar.");
+  }
+
+  await writeInvoices(nextInvoices);
+  return nextInvoices;
+}
+
 function productKey(barcode: string, product: string) {
   const cleanBarcode = barcode.trim();
   if (cleanBarcode) return `barcode:${cleanBarcode}`;

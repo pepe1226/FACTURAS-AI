@@ -30,7 +30,9 @@ import {
   RefreshCw,
   CalendarDays,
   Archive,
-  ClipboardList
+  ClipboardList,
+  Pencil,
+  X
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -303,6 +305,17 @@ export default function App() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedCellId, setCopiedCellId] = useState<string | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState<{ invoiceId: string, itemIndex: number, productName: string } | null>(null);
+  const [editingRow, setEditingRow] = useState<{
+    rowId: string;
+    invoiceId: string;
+    itemIndex: number;
+    barcode: string;
+    product: string;
+    quantity: string;
+    finalUnitCost: string;
+    finalTotalCost: string;
+  } | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
   
   const [uploadContextMenu, setUploadContextMenu] = useState<{ x: number, y: number } | null>(null);
 
@@ -842,6 +855,123 @@ export default function App() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const parseEditableNumber = (raw: string): number | null => {
+    const cleaned = raw.replace(",", ".").trim();
+    if (!cleaned) return null;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const startEditItem = (row: {
+    rowId: string;
+    invoiceId: string;
+    itemIndex: number;
+    barcode: string;
+    product: string;
+    quantity: number;
+    finalUnitCost: number;
+    finalTotalCost: number;
+  }) => {
+    setError(null);
+    setEditingRow({
+      rowId: row.rowId,
+      invoiceId: row.invoiceId,
+      itemIndex: row.itemIndex,
+      barcode: row.barcode || "",
+      product: row.product || "",
+      quantity: String(row.quantity),
+      finalUnitCost: row.finalUnitCost.toFixed(4),
+      finalTotalCost: row.finalTotalCost.toFixed(2),
+    });
+  };
+
+  const cancelEditItem = () => {
+    if (isSavingEdit) return;
+    setEditingRow(null);
+  };
+
+  const handleEditFieldChange = (
+    field: "barcode" | "product" | "quantity" | "finalUnitCost" | "finalTotalCost",
+    value: string,
+  ) => {
+    setEditingRow((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, [field]: value };
+
+      if (field === "quantity" || field === "finalUnitCost") {
+        const qty = parseEditableNumber(next.quantity);
+        const unit = parseEditableNumber(next.finalUnitCost);
+        if (qty !== null && qty >= 0 && unit !== null && unit >= 0) {
+          next.finalTotalCost = (Math.round((qty * unit + Number.EPSILON) * 100) / 100).toFixed(2);
+        }
+      } else if (field === "finalTotalCost") {
+        const qty = parseEditableNumber(next.quantity);
+        const total = parseEditableNumber(next.finalTotalCost);
+        if (qty !== null && qty > 0 && total !== null && total >= 0) {
+          next.finalUnitCost = (Math.round((total / qty + Number.EPSILON) * 10000) / 10000).toFixed(4);
+        }
+      }
+
+      return next;
+    });
+  };
+
+  const saveEditItem = async () => {
+    if (!editingRow || isSavingEdit) return;
+
+    const product = editingRow.product.trim();
+    const quantity = parseEditableNumber(editingRow.quantity);
+    const finalUnitCost = parseEditableNumber(editingRow.finalUnitCost);
+    const finalTotalCost = parseEditableNumber(editingRow.finalTotalCost);
+
+    if (!product) {
+      setError("El nombre del producto no puede estar vacio.");
+      return;
+    }
+    if (quantity === null || quantity <= 0) {
+      setError("La cantidad debe ser un numero mayor que 0.");
+      return;
+    }
+    if (finalUnitCost === null || finalUnitCost < 0) {
+      setError("El precio unitario debe ser un numero valido.");
+      return;
+    }
+
+    const computedTotal =
+      finalTotalCost !== null && finalTotalCost >= 0
+        ? Math.round((finalTotalCost + Number.EPSILON) * 100) / 100
+        : Math.round((quantity * finalUnitCost + Number.EPSILON) * 100) / 100;
+
+    setIsSavingEdit(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/invoices/${editingRow.invoiceId}/items/${editingRow.itemIndex}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          barcode: editingRow.barcode.trim(),
+          product,
+          quantity,
+          finalUnitCost: Math.round((finalUnitCost + Number.EPSILON) * 10000) / 10000,
+          finalTotalCost: computedTotal,
+        }),
+      });
+
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || "No se pudo guardar la edicion.");
+      }
+
+      setResults(await response.json());
+      setEditingRow(null);
+      await loadProducts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar la edicion.");
+    } finally {
+      setIsSavingEdit(false);
+    }
   };
 
   const deleteItem = (invoiceId: string, itemIndex: number, productName: string) => {
@@ -1428,95 +1558,206 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-700/60 text-slate-400">
-                  {filteredRows.map((row, idx) => (
-                    <tr key={idx} className="hover:bg-cyan-500/5 transition-all group border-b border-slate-800">
-                      <td 
-                        className={`px-6 py-3 font-mono text-[10px] italic border-r border-slate-800/50 cursor-pointer hover:bg-white/5 transition-colors relative ${copiedCellId === `${row.rowId}-barcode` ? 'text-cyan-400' : 'text-slate-500 group-hover:text-slate-400'}`}
-                        onClick={() => copyCellText(row.barcode || "", `${row.rowId}-barcode`)}
-                        title="Clic para copiar"
+                  {filteredRows.map((row, idx) => {
+                    const isEditing = editingRow?.rowId === row.rowId;
+                    const handleEditKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void saveEditItem();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        cancelEditItem();
+                      }
+                    };
+
+                    return (
+                      <tr
+                        key={idx}
+                        className={`transition-all group border-b border-slate-800 ${isEditing ? "bg-cyan-500/10" : "hover:bg-cyan-500/5"}`}
                       >
-                        {row.barcode || "—"}
-                        {copiedCellId === `${row.rowId}-barcode` && (
-                          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
-                            <Check className="h-2 w-2" />
-                          </motion.span>
-                        )}
-                      </td>
-                      <td 
-                        className={`px-6 py-3 font-black uppercase tracking-tight border-r border-slate-800/50 cursor-pointer hover:bg-white/5 transition-colors relative ${copiedCellId === `${row.rowId}-product` ? 'text-cyan-400' : 'text-slate-200 group-hover:text-white'}`}
-                        onClick={() => copyCellText(row.product, `${row.rowId}-product`)}
-                        title="Clic para copiar"
-                      >
-                        <div className="flex items-center gap-2">
-                          {row.product}
-                          {row.taxCategory === "IVA_15" && (
-                            <span className="text-[7px] bg-cyan-500/20 text-cyan-400 px-1 rounded-sm border border-cyan-500/30">IVA</span>
+                        <td 
+                          className={`px-6 py-3 font-mono text-[10px] italic border-r border-slate-800/50 transition-colors relative ${isEditing ? "" : "cursor-pointer hover:bg-white/5"} ${copiedCellId === `${row.rowId}-barcode` ? 'text-cyan-400' : 'text-slate-500 group-hover:text-slate-400'}`}
+                          onClick={isEditing ? undefined : () => copyCellText(row.barcode || "", `${row.rowId}-barcode`)}
+                          title={isEditing ? undefined : "Clic para copiar"}
+                        >
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editingRow.barcode}
+                              onChange={(e) => handleEditFieldChange("barcode", e.target.value)}
+                              onKeyDown={handleEditKeyDown}
+                              className="w-full min-w-[90px] bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-[10px] font-mono text-slate-200 outline-none focus:border-cyan-400"
+                              placeholder="Código"
+                            />
+                          ) : (
+                            <>
+                              {row.barcode || "—"}
+                              {copiedCellId === `${row.rowId}-barcode` && (
+                                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
+                                  <Check className="h-2 w-2" />
+                                </motion.span>
+                              )}
+                            </>
                           )}
-                        </div>
-                        {copiedCellId === `${row.rowId}-product` && (
-                          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
-                            <Check className="h-2 w-2" />
-                          </motion.span>
-                        )}
-                      </td>
-                      <td 
-                        className={`px-6 py-3 text-right font-bold tabular-nums border-r border-slate-800/50 cursor-pointer hover:bg-white/5 transition-colors relative ${copiedCellId === `${row.rowId}-qty` ? 'text-cyan-400' : 'text-slate-400'}`}
-                        onClick={() => copyCellText(row.quantity.toString(), `${row.rowId}-qty`)}
-                        title="Clic para copiar"
-                      >
-                        {row.quantity}
-                        {copiedCellId === `${row.rowId}-qty` && (
-                          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
-                            <Check className="h-2 w-2" />
-                          </motion.span>
-                        )}
-                      </td>
-                      <td 
-                        className={`px-6 py-3 text-right font-black tabular-nums text-xs brightness-125 border-r border-slate-800/50 cursor-pointer hover:bg-white/5 transition-colors relative ${copiedCellId === `${row.rowId}-unit` ? 'text-cyan-400' : 'text-cyan-400/90'}`}
-                        onClick={() => copyCellText(row.finalUnitCost.toFixed(4), `${row.rowId}-unit`)}
-                        title="Clic para copiar"
-                      >
-                        <span className="bg-cyan-950/20 px-1.5 py-0.5 rounded border border-cyan-500/10">
-                          ${row.finalUnitCost.toFixed(4)}
-                        </span>
-                        {copiedCellId === `${row.rowId}-unit` && (
-                          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
-                            <Check className="h-2 w-2" />
-                          </motion.span>
-                        )}
-                      </td>
-                      <td 
-                        className={`px-6 py-3 text-right font-black tabular-nums text-sm tracking-tighter border-r border-slate-800/50 cursor-pointer hover:bg-white/5 transition-colors relative ${copiedCellId === `${row.rowId}-total` ? 'text-cyan-400' : 'text-slate-100'}`}
-                        onClick={() => copyCellText(row.finalTotalCost.toFixed(2), `${row.rowId}-total`)}
-                        title="Clic para copiar"
-                      >
-                        ${row.finalTotalCost.toFixed(2)}
-                        {copiedCellId === `${row.rowId}-total` && (
-                          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
-                            <Check className="h-2 w-2" />
-                          </motion.span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button 
-                            onClick={() => copyToClipboard(`${row.product} | ${row.barcode}`, row.rowId)}
-                            className="p-1.5 rounded hover:bg-slate-800 text-slate-500 hover:text-cyan-400 transition-colors"
-                            title="Copiar detalles"
-                          >
-                            {copiedId === row.rowId ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
-                          </button>
-                          <button 
-                            onClick={() => deleteItem(row.invoiceId, row.itemIndex, row.product)}
-                            className="p-1.5 rounded hover:bg-red-500/10 text-slate-500 hover:text-red-500 transition-colors"
-                            title="Eliminar ítem"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td 
+                          className={`px-6 py-3 font-black uppercase tracking-tight border-r border-slate-800/50 transition-colors relative ${isEditing ? "" : "cursor-pointer hover:bg-white/5"} ${copiedCellId === `${row.rowId}-product` ? 'text-cyan-400' : 'text-slate-200 group-hover:text-white'}`}
+                          onClick={isEditing ? undefined : () => copyCellText(row.product, `${row.rowId}-product`)}
+                          title={isEditing ? undefined : "Clic para copiar"}
+                        >
+                          {isEditing ? (
+                            <input
+                              autoFocus
+                              type="text"
+                              value={editingRow.product}
+                              onChange={(e) => handleEditFieldChange("product", e.target.value)}
+                              onKeyDown={handleEditKeyDown}
+                              className="w-full min-w-[160px] bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-[11px] font-bold uppercase text-white outline-none focus:border-cyan-400"
+                              placeholder="Producto"
+                            />
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-2">
+                                {row.product}
+                                {row.taxCategory === "IVA_15" && (
+                                  <span className="text-[7px] bg-cyan-500/20 text-cyan-400 px-1 rounded-sm border border-cyan-500/30">IVA</span>
+                                )}
+                              </div>
+                              {copiedCellId === `${row.rowId}-product` && (
+                                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
+                                  <Check className="h-2 w-2" />
+                                </motion.span>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td 
+                          className={`px-6 py-3 text-right font-bold tabular-nums border-r border-slate-800/50 transition-colors relative ${isEditing ? "" : "cursor-pointer hover:bg-white/5"} ${copiedCellId === `${row.rowId}-qty` ? 'text-cyan-400' : 'text-slate-400'}`}
+                          onClick={isEditing ? undefined : () => copyCellText(row.quantity.toString(), `${row.rowId}-qty`)}
+                          title={isEditing ? undefined : "Clic para copiar"}
+                        >
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={editingRow.quantity}
+                              onChange={(e) => handleEditFieldChange("quantity", e.target.value)}
+                              onKeyDown={handleEditKeyDown}
+                              className="w-20 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-bold tabular-nums text-white outline-none focus:border-cyan-400"
+                            />
+                          ) : (
+                            <>
+                              {row.quantity}
+                              {copiedCellId === `${row.rowId}-qty` && (
+                                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
+                                  <Check className="h-2 w-2" />
+                                </motion.span>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td 
+                          className={`px-6 py-3 text-right font-black tabular-nums text-xs brightness-125 border-r border-slate-800/50 transition-colors relative ${isEditing ? "" : "cursor-pointer hover:bg-white/5"} ${copiedCellId === `${row.rowId}-unit` ? 'text-cyan-400' : 'text-cyan-400/90'}`}
+                          onClick={isEditing ? undefined : () => copyCellText(row.finalUnitCost.toFixed(4), `${row.rowId}-unit`)}
+                          title={isEditing ? undefined : "Clic para copiar"}
+                        >
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={editingRow.finalUnitCost}
+                              onChange={(e) => handleEditFieldChange("finalUnitCost", e.target.value)}
+                              onKeyDown={handleEditKeyDown}
+                              className="w-24 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-bold tabular-nums text-cyan-300 outline-none focus:border-cyan-400"
+                            />
+                          ) : (
+                            <>
+                              <span className="bg-cyan-950/20 px-1.5 py-0.5 rounded border border-cyan-500/10">
+                                ${row.finalUnitCost.toFixed(4)}
+                              </span>
+                              {copiedCellId === `${row.rowId}-unit` && (
+                                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
+                                  <Check className="h-2 w-2" />
+                                </motion.span>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td 
+                          className={`px-6 py-3 text-right font-black tabular-nums text-sm tracking-tighter border-r border-slate-800/50 transition-colors relative ${isEditing ? "" : "cursor-pointer hover:bg-white/5"} ${copiedCellId === `${row.rowId}-total` ? 'text-cyan-400' : 'text-slate-100'}`}
+                          onClick={isEditing ? undefined : () => copyCellText(row.finalTotalCost.toFixed(2), `${row.rowId}-total`)}
+                          title={isEditing ? undefined : "Clic para copiar"}
+                        >
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={editingRow.finalTotalCost}
+                              onChange={(e) => handleEditFieldChange("finalTotalCost", e.target.value)}
+                              onKeyDown={handleEditKeyDown}
+                              className="w-24 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-black tabular-nums text-white outline-none focus:border-cyan-400"
+                            />
+                          ) : (
+                            <>
+                              ${row.finalTotalCost.toFixed(2)}
+                              {copiedCellId === `${row.rowId}-total` && (
+                                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute right-1 top-1">
+                                  <Check className="h-2 w-2" />
+                                </motion.span>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {isEditing ? (
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                onClick={() => void saveEditItem()}
+                                disabled={isSavingEdit}
+                                className="p-1.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 transition-colors disabled:opacity-40"
+                                title="Guardar (Enter)"
+                              >
+                                {isSavingEdit ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                              </button>
+                              <button
+                                onClick={cancelEditItem}
+                                disabled={isSavingEdit}
+                                className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors disabled:opacity-40"
+                                title="Cancelar (Esc)"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                onClick={() => startEditItem(row)}
+                                className="p-1 rounded text-slate-600 opacity-0 group-hover:opacity-15 hover:!opacity-90 focus-visible:opacity-90 hover:text-cyan-400 transition-opacity"
+                                title="Editar"
+                                aria-label="Editar fila"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button 
+                                onClick={() => copyToClipboard(`${row.product} | ${row.barcode}`, row.rowId)}
+                                className="p-1.5 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-800 text-slate-500 hover:text-cyan-400 transition-all"
+                                title="Copiar detalles"
+                              >
+                                {copiedId === row.rowId ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
+                              </button>
+                              <button 
+                                onClick={() => deleteItem(row.invoiceId, row.itemIndex, row.product)}
+                                className="p-1.5 rounded opacity-0 group-hover:opacity-100 hover:bg-red-500/10 text-slate-500 hover:text-red-500 transition-all"
+                                title="Eliminar ítem"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                   
                   {/* Spreadsheet Footer / Summary Row */}
                   {filteredRows.length > 0 && (
