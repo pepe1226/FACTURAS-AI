@@ -76,18 +76,10 @@ function roundUnitCost(value: number) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 10000) / 10000;
 }
 
-function isManualInvoice(invoice: InvoiceResult) {
-  return (
-    invoice.fileName === "manual" ||
-    (Array.isArray(invoice.notes) && invoice.notes.some((note) => /creada manualmente/i.test(note)))
-  );
-}
-
 function recalculateInvoice(invoice: InvoiceResult, nextItems: InvoiceResult["items"]): InvoiceResult {
   const totalItems = roundMoney(nextItems.reduce((acc, item) => acc + Number(item.finalTotalCost || 0), 0));
-  const invoiceTotalPaid = isManualInvoice(invoice)
-    ? totalItems
-    : roundMoney(Number(invoice.invoiceTotalPaid || 0));
+  const invoiceTotalPaid =
+    nextItems.length > 0 ? totalItems : roundMoney(Number(invoice.invoiceTotalPaid || 0));
   const difference = roundMoney(invoiceTotalPaid - totalItems);
   const status: InvoiceResult["status"] = nextItems.length > 0 && Math.abs(difference) <= 0.01 ? "OK" : "REVIEW";
   const sriReceptionStatus =

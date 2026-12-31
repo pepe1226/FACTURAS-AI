@@ -187,13 +187,8 @@ function sriReceptionStatus(items: InvoiceItem[], difference: number): SriRecept
 
 function displayInvoiceTotal(invoice: InvoiceResult): number {
   const itemsSum = roundMoney(invoice.items.reduce((acc, item) => acc + Number(item.finalTotalCost || 0), 0));
-  const storedTotal = roundMoney(Number(invoice.invoiceTotalPaid || 0));
-  const isManual =
-    invoice.fileName === "manual" ||
-    (Array.isArray(invoice.notes) && invoice.notes.some((note) => /creada manualmente/i.test(note)));
-  if (isManual && itemsSum > 0) return itemsSum;
-  if (storedTotal === 0 && itemsSum > 0) return itemsSum;
-  return storedTotal;
+  if (invoice.items.length > 0) return itemsSum;
+  return roundMoney(Number(invoice.invoiceTotalPaid || 0));
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -1537,7 +1532,7 @@ export default function App() {
                     </button>
                   </div>
                   <span>Categoria</span>
-                  <span>Productos</span>
+                  <span className="text-center">Productos</span>
                   <span className="text-right">Total</span>
                 </div>
                 <div className="max-h-72 overflow-auto custom-scrollbar divide-y divide-slate-800">
@@ -1663,8 +1658,8 @@ export default function App() {
                             <option key={category.value} value={category.value}>{category.label}</option>
                           ))}
                         </select>
-                        <span className="text-slate-400">{invoice.items.length}</span>
-                        <strong className="text-right text-cyan-400">${displayInvoiceTotal(invoice).toFixed(2)}</strong>
+                        <span className="flex items-center justify-center text-sm font-bold text-slate-200 tabular-nums">{invoice.items.length}</span>
+                        <strong className="flex items-center justify-end text-sm md:text-base font-black text-cyan-400 tabular-nums">${displayInvoiceTotal(invoice).toFixed(2)}</strong>
                       </div>
                     ))
                   )}
@@ -1679,18 +1674,18 @@ export default function App() {
                   const label = visibleSelected.length > 0 ? "Seleccionadas" : "Visibles";
 
                   return (
-                    <div className="grid grid-cols-[44px_1.2fr_0.8fr_0.8fr_0.7fr] gap-2 border-t border-slate-800 bg-slate-950/90 px-4 py-2.5 text-[10px] font-black uppercase items-center">
+                    <div className="grid grid-cols-[44px_1.2fr_0.8fr_0.8fr_0.7fr] gap-2 border-t border-slate-700/80 bg-slate-950/95 px-4 py-3 text-xs md:text-sm font-black uppercase items-center">
                       <span></span>
-                      <span className="text-slate-400 tracking-widest">
+                      <span className="text-slate-300 tracking-wider">
                         Subtotal ({targetInvoices.length})
                       </span>
-                      <span className="text-slate-600 text-[9px] truncate">
+                      <span className="text-slate-500 text-[10px] truncate">
                         {label}
                       </span>
-                      <span className="text-slate-200 tabular-nums">
+                      <span className="text-center text-base font-black text-white tabular-nums">
                         {productsCount}
                       </span>
-                      <strong className="text-right text-cyan-400 tabular-nums">
+                      <strong className="text-right text-base md:text-lg font-black text-cyan-400 tabular-nums">
                         ${subtotalAmount.toFixed(2)}
                       </strong>
                     </div>
@@ -1803,10 +1798,10 @@ export default function App() {
                       </AnimatePresence>
                     </th>
                     <th 
-                      className="px-6 py-4 text-right cursor-default select-none group/h border-r border-slate-800/50"
+                      className="px-6 py-4 text-center cursor-default select-none group/h border-r border-slate-800/50"
                       onContextMenu={(e) => handleHeaderContextMenu(e, "quantity")}
                     >
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex items-center justify-center gap-2">
                         <Search 
                           className={`h-3 w-3 cursor-pointer transition-opacity ${activeSearchField === 'quantity' || columnSearch.quantity ? 'opacity-100 text-cyan-400' : 'opacity-0 group-hover/h:opacity-40 hover:opacity-100'}`}
                           onClick={(e) => toggleColumnSearch(e, "quantity")}
@@ -1998,7 +1993,7 @@ export default function App() {
                           )}
                         </td>
                         <td 
-                          className={`px-6 py-3 text-right font-bold tabular-nums border-r border-slate-800/50 transition-colors relative ${isEditing ? "" : "cursor-pointer hover:bg-white/5"} ${copiedCellId === `${row.rowId}-qty` ? 'text-cyan-400' : 'text-slate-400'}`}
+                          className={`px-6 py-3 text-center text-sm md:text-base font-black tabular-nums border-r border-slate-800/50 transition-colors relative ${isEditing ? "" : "cursor-pointer hover:bg-white/5"} ${copiedCellId === `${row.rowId}-qty` ? 'text-cyan-400' : 'text-slate-100'}`}
                           onClick={isEditing ? undefined : () => copyCellText(row.quantity.toString(), `${row.rowId}-qty`)}
                           title={isEditing ? undefined : "Clic para copiar"}
                         >
@@ -2009,7 +2004,7 @@ export default function App() {
                               value={editingRow.quantity}
                               onChange={(e) => handleEditFieldChange("quantity", e.target.value)}
                               onKeyDown={handleEditKeyDown}
-                              className="w-20 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-bold tabular-nums text-white outline-none focus:border-cyan-400"
+                              className="w-20 mx-auto bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-center text-sm font-black tabular-nums text-white outline-none focus:border-cyan-400"
                             />
                           ) : (
                             <>
@@ -2175,14 +2170,14 @@ export default function App() {
                             placeholder="Nuevo producto..."
                           />
                         </td>
-                        <td className="px-6 py-3 text-right border-r border-slate-800/50">
+                        <td className="px-6 py-3 text-center border-r border-slate-800/50">
                           <input
                             type="text"
                             inputMode="decimal"
                             value={newRow.quantity}
                             onChange={(e) => handleNewRowFieldChange("quantity", e.target.value)}
                             onKeyDown={handleNewRowKeyDown}
-                            className="w-20 bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-right text-[11px] font-bold tabular-nums text-white outline-none focus:border-cyan-400"
+                            className="w-20 mx-auto bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 text-center text-sm font-black tabular-nums text-white outline-none focus:border-cyan-400"
                           />
                         </td>
                         <td className="px-6 py-3 text-right border-r border-slate-800/50">
@@ -2233,26 +2228,26 @@ export default function App() {
 
                   {/* Spreadsheet Footer / Summary Row */}
                   {filteredRows.length > 0 && (
-                    <tr className="bg-slate-950/80 border-t-2 border-slate-700 font-black text-[10px] sticky bottom-0 z-10 backdrop-blur-md">
-                      <td className="px-6 py-4 text-slate-600 uppercase tracking-widest border-r border-slate-800/50 italic">
+                    <tr className="bg-slate-950/90 border-t-2 border-slate-700 font-black text-xs sticky bottom-0 z-10 backdrop-blur-md">
+                      <td className="px-6 py-4 text-slate-400 uppercase tracking-wider border-r border-slate-800/50 italic">
                         {filteredRows.length} Ítems Det.
                       </td>
-                      <td className="px-6 py-4 uppercase tracking-tighter text-slate-600 border-r border-slate-800/50">
+                      <td className="px-6 py-4 uppercase tracking-tight text-slate-400 border-r border-slate-800/50">
                         Resultados de Columnas
                       </td>
-                      <td className="px-6 py-4 text-right text-slate-300 border-r border-slate-800/50 tabular-nums">
+                      <td className="px-6 py-4 text-center text-base font-black text-white border-r border-slate-800/50 tabular-nums">
                         {totalFilteredQuantity}
                       </td>
-                      <td className="px-6 py-4 text-right text-cyan-500/60 border-r border-slate-800/50 tabular-nums italic">
+                      <td className="px-6 py-4 text-right text-xs text-cyan-400/80 border-r border-slate-800/50 tabular-nums italic">
                         UNIT: ${weightedUnitCost.toFixed(4)}
                       </td>
                       <td 
-                        className="px-6 py-4 text-right text-cyan-400 cursor-pointer bg-cyan-950/10 hover:bg-cyan-900/20 transition-colors border-r border-slate-800/50"
+                        className="px-6 py-4 text-right text-cyan-400 cursor-pointer bg-cyan-950/15 hover:bg-cyan-900/25 transition-colors border-r border-slate-800/50"
                         onClick={(e) => { e.stopPropagation(); setIsAggMenuOpen(!isAggMenuOpen); }}
                       >
                         <div className="flex items-center justify-end gap-2">
-                          <Sigma className="h-3 w-3" />
-                          <span className="tabular-nums">${aggType === "avg" ? aggResult.toFixed(4) : aggResult.toFixed(2)}</span>
+                          <Sigma className="h-4 w-4" />
+                          <span className="text-base md:text-lg font-black tabular-nums">${aggType === "avg" ? aggResult.toFixed(4) : aggResult.toFixed(2)}</span>
                         </div>
                       </td>
                       <td className="px-4 py-4 text-center">
